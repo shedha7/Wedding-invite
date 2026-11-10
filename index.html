@@ -1231,7 +1231,7 @@
 
                     <div class="family-title">
                         Ali Ashraf &amp; Thajunniza M K
-                        Olive, Allukal, Areakode
+                        Olive, Alukal, Areekode
                     </div>
 
                 </div>
@@ -1839,24 +1839,13 @@
     ===================================================== */
 
     let autoScrollFrame = null;
-
     let lastFrameTime = 0;
-
     let autoScrollPausedByUser = false;
-
     let autoScrollResumeTimer = null;
 
-    let autoScrollStarted = false;
-
-    /*
-       SCROLL SPEED
-
-       28 = slow and elegant scrolling.
-       Increase to 35 or 40 for faster scrolling.
-       Decrease to 18 or 20 for slower scrolling.
-    */
-
-    const AUTO_SCROLL_SPEED = 28;
+    // Pixels per second. Increase this number for faster scrolling.
+    const AUTO_SCROLL_SPEED = 37;
+    const AUTO_SCROLL_RESUME_DELAY = 5000;
 
 
     /*
@@ -1865,99 +1854,71 @@
 
     function startAutoScroll() {
 
-        if (!invitationOpened) {
+        if (!invitationOpened || autoScrollPausedByUser) {
             return;
         }
 
-        if (autoScrollPausedByUser) {
-            return;
-        }
-
+        // Prevent more than one animation loop from running.
         if (autoScrollFrame !== null) {
             return;
         }
 
         lastFrameTime = 0;
-
-        autoScrollStarted = true;
-
-        autoScrollFrame =
-            requestAnimationFrame(autoScrollAnimation);
+        autoScrollFrame = requestAnimationFrame(autoScrollAnimation);
 
     }
 
 
     /*
-       AUTOMATIC SCROLL ANIMATION
+       CONTINUOUS AUTOMATIC SCROLL ANIMATION
     */
 
     function autoScrollAnimation(timestamp) {
 
+        // Clear the current frame handle before deciding whether to continue.
+        autoScrollFrame = null;
+
         if (!invitationOpened || autoScrollPausedByUser) {
-
-            autoScrollFrame = null;
-
+            lastFrameTime = 0;
             return;
-
         }
 
         if (!lastFrameTime) {
             lastFrameTime = timestamp;
         }
 
-        const deltaTime =
-            Math.min((timestamp - lastFrameTime) / 1000, .05);
-
+        // Limit large time gaps so the page does not jump after a stalled frame.
+        const deltaTime = Math.min((timestamp - lastFrameTime) / 1000, 0.05);
         lastFrameTime = timestamp;
 
+        // Use the browser's actual scrolling element for better compatibility.
+        const scrollElement =
+            document.scrollingElement || document.documentElement;
+
         const maxScroll =
-            document.documentElement.scrollHeight -
-            window.innerHeight;
+            scrollElement.scrollHeight - scrollElement.clientHeight;
 
-        const currentScroll =
-            window.scrollY;
-
-        /*
-           Stop when the page reaches the bottom.
-        */
-
-        if (currentScroll >= maxScroll - 1) {
-
-            autoScrollFrame = null;
-
+        if (maxScroll <= 0 || scrollElement.scrollTop >= maxScroll - 1) {
+            lastFrameTime = 0;
             return;
-
         }
 
-        /*
-           Scroll smoothly using small increments.
+        const nextPosition = Math.min(
+            scrollElement.scrollTop + AUTO_SCROLL_SPEED * deltaTime,
+            maxScroll
+        );
 
-           This does not use scrollIntoView or a fixed
-           destination, so the complete page scrolls
-           continuously.
-        */
+        // Direct scrollTop updates avoid conflicts with CSS smooth scrolling.
+        scrollElement.scrollTop = nextPosition;
 
-        const nextPosition =
-            Math.min(
-                currentScroll +
-                AUTO_SCROLL_SPEED * deltaTime,
-                maxScroll
-            );
-
-        window.scrollTo({
-            top: nextPosition,
-            behavior: "instant"
-        });
-
-        autoScrollFrame =
-            requestAnimationFrame(autoScrollAnimation);
+        autoScrollFrame = requestAnimationFrame(autoScrollAnimation);
 
     }
 
 
     /*
        PAUSE AUTOMATIC SCROLLING
-       WHEN THE VISITOR INTERACTS
+       WHEN THE VISITOR SCROLLS OR INTERACTS
     */
 
     function pauseAutoScroll() {
@@ -1965,11 +1926,8 @@
         autoScrollPausedByUser = true;
 
         if (autoScrollFrame !== null) {
-
             cancelAnimationFrame(autoScrollFrame);
-
             autoScrollFrame = null;
-
         }
 
         lastFrameTime = 0;
@@ -1978,8 +1936,7 @@
 
 
     /*
-       RESUME AUTOMATIC SCROLLING
-       AFTER USER BECOMES INACTIVE
+       RESUME AFTER THE VISITOR STOPS MANUALLY SCROLLING
     */
 
     function scheduleAutoScrollResume() {
@@ -1989,177 +1946,146 @@
         autoScrollResumeTimer = setTimeout(function() {
 
             autoScrollPausedByUser = false;
-
             startAutoScroll();
 
-        }, 5000);
+        }, AUTO_SCROLL_RESUME_DELAY);
 
     }
 
 
     /*
-       MOUSE WHEEL
-
-       When the visitor uses the mouse wheel,
-       automatic scrolling pauses.
+       MOUSE WHEEL SCROLLING
     */
 
-    window.addEventListener(
-        "wheel",
-        function() {
+    window.addEventListener("wheel", function() {
 
-            if (!invitationOpened) return;
+        if (!invitationOpened) return;
 
-            pauseAutoScroll();
+        pauseAutoScroll();
+        scheduleAutoScrollResume();
 
-            scheduleAutoScrollResume();
-
-        },
-        { passive: true }
-    );
+    }, { passive: true });
 
 
     /*
-       TOUCH START
-
-       Pause while the visitor is touching
-       the screen.
+       TOUCH / MOBILE MANUAL SCROLLING
     */
 
-    window.addEventListener(
-        "touchstart",
-        function() {
+    window.addEventListener("touchstart", function() {
 
-            if (!invitationOpened) return;
+        if (!invitationOpened) return;
 
-            clearTimeout(autoScrollResumeTimer);
+        clearTimeout(autoScrollResumeTimer);
+        pauseAutoScroll();
 
-            pauseAutoScroll();
+    }, { passive: true });
 
-        },
-        { passive: true }
-    );
+
+    window.addEventListener("touchend", function() {
+
+        if (!invitationOpened) return;
+
+        scheduleAutoScrollResume();
+
+    }, { passive: true });
+
+
+    window.addEventListener("touchcancel", function() {
+
+        if (!invitationOpened) return;
+
+        scheduleAutoScrollResume();
+
+    }, { passive: true });
 
 
     /*
-       TOUCH END
-
-       Resume after five seconds of inactivity.
+       MOUSE / SCROLLBAR INTERACTION
+       Pause while the visitor is interacting, then resume.
     */
 
-    window.addEventListener(
-        "touchend",
-        function() {
+    window.addEventListener("pointerdown", function() {
 
-            if (!invitationOpened) return;
+        if (!invitationOpened) return;
 
-            scheduleAutoScrollResume();
+        clearTimeout(autoScrollResumeTimer);
+        pauseAutoScroll();
 
-        },
-        { passive: true }
-    );
+    }, { passive: true });
 
 
-    window.addEventListener(
-        "touchcancel",
-        function() {
+    window.addEventListener("pointerup", function() {
 
-            if (!invitationOpened) return;
+        if (!invitationOpened) return;
 
-            scheduleAutoScrollResume();
+        scheduleAutoScrollResume();
 
-        },
-        { passive: true }
-    );
+    }, { passive: true });
 
 
-    /*
-       MOUSE / POINTER INTERACTION
+    window.addEventListener("pointercancel", function() {
 
-       Allows manual scrollbar dragging.
-    */
+        if (!invitationOpened) return;
 
-    window.addEventListener(
-        "pointerdown",
-        function() {
+        scheduleAutoScrollResume();
 
-            if (!invitationOpened) return;
-
-            pauseAutoScroll();
-
-        },
-        { passive: true }
-    );
-
-
-    window.addEventListener(
-        "pointerup",
-        function() {
-
-            if (!invitationOpened) return;
-
-            scheduleAutoScrollResume();
-
-        },
-        { passive: true }
-    );
+    }, { passive: true });
 
 
     /*
        KEYBOARD MANUAL SCROLLING
     */
 
-    window.addEventListener(
-        "keydown",
-        function(event) {
+    window.addEventListener("keydown", function(event) {
 
-            if (!invitationOpened) return;
+        if (!invitationOpened) return;
 
-            const scrollKeys = [
-                "ArrowDown",
-                "ArrowUp",
-                "PageDown",
-                "PageUp",
-                "Home",
-                "End",
-                " "
-            ];
+        const target = event.target;
+        const isTypingField =
+            target &&
+            (target.isContentEditable ||
+             ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 
-            if (scrollKeys.includes(event.key)) {
+        if (isTypingField) return;
 
-                pauseAutoScroll();
+        const scrollKeys = [
+            "ArrowDown",
+            "ArrowUp",
+            "PageDown",
+            "PageUp",
+            "Home",
+            "End",
+            " "
+        ];
 
-                scheduleAutoScrollResume();
-
-            }
-
+        if (scrollKeys.includes(event.key)) {
+            pauseAutoScroll();
+            scheduleAutoScrollResume();
         }
-    );
+
+    });
 
 
     /*
-       IF THE VISITOR CHANGES TABS,
-       DO NOT KEEP ANIMATION RUNNING.
+       PAUSE WHEN THE TAB IS HIDDEN.
+       RESUME WHEN THE VISITOR RETURNS.
     */
 
-    document.addEventListener(
-        "visibilitychange",
-        function() {
+    document.addEventListener("visibilitychange", function() {
 
-            if (document.hidden) {
+        if (document.hidden) {
 
-                pauseAutoScroll();
+            clearTimeout(autoScrollResumeTimer);
+            pauseAutoScroll();
 
-                clearTimeout(autoScrollResumeTimer);
+        } else if (invitationOpened) {
 
-            } else if (invitationOpened) {
-
-                scheduleAutoScrollResume();
-
-            }
+            autoScrollPausedByUser = false;
+            startAutoScroll();
 
         }
-    );
+
+    });
 
 
     /* =====================================================
